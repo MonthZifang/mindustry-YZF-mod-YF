@@ -1,0 +1,232 @@
+package mdt.monthzifang.top;
+
+import arc.Events;
+import arc.util.Log;
+import mindustry.Vars;
+import mindustry.gen.Call;
+import mindustry.gen.Groups;
+import mindustry.gen.Player;
+import mindustry.mod.Mod;
+import mindustry.game.EventType.PlayerJoin;
+import mindustry.game.EventType.PlayerLeave;
+
+import java.util.concurrent.ConcurrentHashMap;
+
+public class YzfWidePlugin extends Mod {
+    private static final long QUICK_LEAVE_THRESHOLD = 5000;
+    private final ConcurrentHashMap<String, Long> joinTimes = new ConcurrentHashMap<>();
+    private static boolean pluginEnabled = true;
+    private static boolean ipPluginEnabled = true;
+
+    private static final String[] HELP_COMMANDS = {
+            "[orange]/yzfwide [white]- 显示帮助",
+            "[orange]/yzfwide status [white]- 查看系统状态（消息 + IP）",
+            "[orange]/yzfwide y [white]- 启用消息系统",
+            "[orange]/yzfwide n [white]- 禁用消息系统",
+            "[orange]/yzfwide wide <消息内容> [white]- 全服广播，显示你名称",
+            "[orange]/yzfwide <uuid> wide <消息内容> [white]- 私信指定UUID，显示你名称",
+            "[orange]/yzfwide <uuid> Yiming wide <消息内容> [white]- 私信指定UUID，显示为Yiming",
+            "[orange]/yzfwide <uuid> Yiming hidden wide <消息内容> [white]- 广播，隐藏真实名称，只显示Yiming",
+            "[orange]/yzfwide Yiming hidden wide <消息内容> [white]- 全服广播，隐藏真实名称，只显示Yiming",
+            "[orange]/yzfip y [white]- 启用加入时显示 IP",
+            "[orange]/yzfip n [white]- 禁用加入时显示 IP"
+    };
+
+    @Override
+    public void init() {
+        Events.on(PlayerJoin.class, this::handlePlayerJoin);
+        Events.on(PlayerLeave.class, this::handlePlayerLeave);
+
+        // 使用 <text...> 参数，将所有命令后内容作为一个整体字符串
+        Vars.netServer.clientCommands.register("yzfwide", "<text...>", (args, playerObj) -> {
+            Player player = (Player) playerObj;
+
+            if (args.length == 0 || args[0].trim().isEmpty()) {
+                sendHelp(player);
+                return;
+            }
+
+            String fullInput = args[0].trim();
+            Log.info("[yzfwide] 收到参数字符串：" + fullInput);
+
+            // 手动拆分参数
+            String[] splitArgs = fullInput.split("\\s+");
+
+            if (splitArgs.length == 0) {
+                sendHelp(player);
+                return;
+            }
+
+            String first = splitArgs[0].toLowerCase();
+
+            if (first.equals("status")) {
+                player.sendMessage(pluginEnabled ? "[green]消息系统状态：已启用" : "[red]消息系统状态：已禁用");
+                player.sendMessage(ipPluginEnabled ? "[green]IP显示功能：已启用" : "[red]IP显示功能：已禁用");
+                return;
+            }
+
+            if (first.equals("y")) {
+                pluginEnabled = true;
+                Call.sendMessage("[green]消息系统已全服启用");
+                return;
+            }
+
+            if (first.equals("n")) {
+                pluginEnabled = false;
+                Call.sendMessage("[red]消息系统已全服禁用");
+                return;
+            }
+
+            if (!pluginEnabled) {
+                player.sendMessage("[scarlet]系统被禁用，请输入 /yzfwide y 启用");
+                return;
+            }
+
+            if (first.equals("wide")) {
+                if (splitArgs.length < 2) {
+                    player.sendMessage("[scarlet]请提供广播消息内容");
+                    return;
+                }
+                String msg = join(splitArgs, 1);
+                broadcast(player.name, msg);
+                return;
+            }
+
+            if (splitArgs.length >= 3 && splitArgs[1].equalsIgnoreCase("wide")) {
+                Player target = findPlayer(splitArgs[0]);
+                if (target == null) {
+                    player.sendMessage("[scarlet]找不到该UUID玩家");
+                    return;
+                }
+                String msg = join(splitArgs, 2);
+                sendPrivate(target, msg, player.name);
+                return;
+            }
+
+            if (splitArgs.length >= 3 && splitArgs[1].equalsIgnoreCase("Yiming")) {
+                Player target = findPlayer(splitArgs[0]);
+                if (target == null) {
+                    player.sendMessage("[scarlet]找不到该UUID玩家");
+                    return;
+                }
+                if (splitArgs.length >= 4 && splitArgs[2].equalsIgnoreCase("hidden")) {
+                    String msg = join(splitArgs, 3);
+                    broadcast("Yiming", msg);
+                    return;
+                } else {
+                    String msg = join(splitArgs, 2);
+                    sendPrivate(target, msg, "Yiming");
+                    return;
+                }
+            }
+
+            if (splitArgs.length >= 3 && splitArgs[0].equalsIgnoreCase("Yiming") && splitArgs[1].equalsIgnoreCase("hidden")) {
+                String msg = join(splitArgs, 2);
+                broadcast("Yiming", msg);
+                return;
+            }
+
+            sendHelp(player);
+        });
+
+        // yzfip 命令
+        Vars.netServer.clientCommands.register("yzfip", "<arg>", (args, playerObj) -> {
+            Player player = (Player) playerObj;
+
+            if (args.length == 0) {
+                player.sendMessage("[scarlet]用法错误，应为 /yzfip y 或 /yzfip n");
+                return;
+            }
+
+            String sub = args[0].toLowerCase();
+            if (sub.equals("y")) {
+                ipPluginEnabled = true;
+                player.sendMessage("[green]IP提示功能已启用");
+            } else if (sub.equals("n")) {
+                ipPluginEnabled = false;
+                player.sendMessage("[red]IP提示功能已禁用");
+            } else {
+                player.sendMessage("[scarlet]用法错误，应为 /yzfip y 或 /yzfip n");
+            }
+        });
+
+        Log.info("YzfWidePlugin 插件已加载");
+    }
+
+    private void handlePlayerJoin(PlayerJoin event) {
+        Player player = event.player;
+        joinTimes.put(player.uuid(), System.currentTimeMillis());
+
+        if (ipPluginEnabled) {
+            String ip = player.con != null ? player.con.address : "未知";
+            String msg = String.format("[+] %s 加入游戏 (IP: %s)", player.name, ip);
+            Log.info(msg);
+            broadcastMessage(msg);
+        }
+    }
+
+    private void handlePlayerLeave(PlayerLeave event) {
+        if (!pluginEnabled) return;
+
+        Player player = event.player;
+        Long joinTime = joinTimes.remove(player.uuid());
+        if (joinTime != null) {
+            long duration = System.currentTimeMillis() - joinTime;
+            String ds = formatDuration(duration);
+            String alert = duration < QUICK_LEAVE_THRESHOLD ? " [快速退出]" : "";
+            String msg = String.format("[-] %s 离开游戏 在线: %s%s", player.name, ds, alert);
+            Log.info(msg);
+            broadcastMessage(msg);
+        }
+    }
+
+    private void broadcastMessage(String message) {
+        if (Vars.net.active()) Call.sendMessage(message);
+        Log.info(message);
+    }
+
+    private String formatDuration(long millis) {
+        long seconds = millis / 1000;
+        long minutes = seconds / 60;
+        seconds %= 60;
+        return String.format("%02d分%02d秒", minutes, seconds);
+    }
+
+    private void sendHelp(Player player) {
+        player.sendMessage("[cyan]=== yzfwide 指令帮助 ===");
+        for (String help : HELP_COMMANDS) {
+            player.sendMessage(help);
+        }
+    }
+
+    private String join(String[] args, int start) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = start; i < args.length; i++) {
+            sb.append(args[i]);
+            if (i != args.length - 1) sb.append(" ");
+        }
+        return sb.toString();
+    }
+
+    private Player findPlayer(String uuid) {
+        return Groups.player.find(p -> p.uuid().equalsIgnoreCase(uuid));
+    }
+
+    private void sendPrivate(Player target, String msg, String displayName) {
+        if (target == null) {
+            Log.info("[yzfwide] 私信失败：找不到 UUID");
+            return;
+        }
+        Call.sendMessage("[sky][私信] " + displayName + " → " + target.name + "： " + msg);
+        Call.infoMessage(target.con, displayName + ": " + msg);
+        Log.info("[yzfwide 私信] " + displayName + " -> " + target.uuid() + ": " + msg);
+    }
+
+    private void broadcast(String displayName, String msg) {
+        String full = displayName != null ? "[orange][广播] [white][" + displayName + "] " + msg : msg;
+        for (Player p : Groups.player) {
+            Call.sendMessage(full);
+        }
+        Log.info("[yzfwide 广播] " + full);
+    }
+}
