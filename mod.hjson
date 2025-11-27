@@ -2,9 +2,8 @@ displayName: "测试插件 "
 name: "测试插件 "
 main: "mdt.monthzifang.top.MainPlugin"
 "hidden": true,
-version: "1.0.0"
+version: "1.0.1"
 author: "MonthZifang"
 description: "Mindustry Java mod 测试插件 ---可以用于-客户端---联系邮箱：MonthZifang@outlook.com)."
 java: true
-minGameVersion: 150
-minGameVersion: 151
+minGameVersion: 152
